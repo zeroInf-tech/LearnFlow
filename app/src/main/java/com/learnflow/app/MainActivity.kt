@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,7 +24,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -79,6 +84,7 @@ private fun LearnFlowApp() {
     var mode by remember { mutableStateOf("智能混合") }
     var playMode by remember { mutableStateOf(MODE_REPEAT) }
     var autoLandscape by remember { mutableStateOf(false) }
+    var chromeVisible by remember { mutableStateOf(true) }
 
     val folders = remember(savedFolders, videos) {
         (savedFolders + videos.map { it.folder }).distinct()
@@ -114,17 +120,31 @@ private fun LearnFlowApp() {
         store.save(videos)
     }
 
+    val view = LocalView.current
+    LaunchedEffect(chromeVisible) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        if (chromeVisible) controller.show(WindowInsetsCompat.Type.systemBars())
+        else controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            val window = (context as? Activity)?.window ?: return@DisposableEffect
+            WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme(
         background = Color(0xFF090D14), surface = Color(0xFF151C27),
         primary = Color(0xFF70B7FF), secondary = Color(0xFF62D6A4)
     )) {
         Scaffold(containerColor = Color(0xFF090D14), topBar = {
-            TopAppBarLite(
+            if (chromeVisible) TopAppBarLite(
                 count = visible.size,
                 onImport = { showPicker = true },
-                onStats = { showStats = !showStats },
-                onManage = { showManage = !showManage },
-                onSettings = { showSettings = true }
+                onStats = { showStats = true; chromeVisible = true },
+                onManage = { showManage = true; chromeVisible = true },
+                onSettings = { showSettings = true; chromeVisible = true }
             )
         }) { padding ->
             when {
@@ -136,8 +156,8 @@ private fun LearnFlowApp() {
                 visible.isEmpty() -> EmptyScreen(
                     onImport = { showPicker = true }, modifier = Modifier.padding(padding)
                 )
-                else -> Column(Modifier.padding(padding)) {
-                    FolderChipsRow(folders = folders, selected = selectedFolder, onSelect = { selectedFolder = it })
+                else -> Column(if (chromeVisible) Modifier.padding(padding) else Modifier.fillMaxSize()) {
+                    if (chromeVisible) FolderChipsRow(folders = folders, selected = selectedFolder, onSelect = { selectedFolder = it })
                     VideoFeed(
                         videos = feed,
                         initialPage = 0,
@@ -154,7 +174,9 @@ private fun LearnFlowApp() {
                         },
                         playMode = playMode,
                         autoLandscape = autoLandscape,
-                        modifier = Modifier.weight(1f)
+                        chromeVisible = chromeVisible,
+                        onToggleChrome = { chromeVisible = !chromeVisible },
+                        modifier = Modifier.weight(1f).fillMaxSize()
                     )
                 }
             }
@@ -270,7 +292,8 @@ private fun EmptyScreen(onImport: () -> Unit, modifier: Modifier = Modifier) {
 private fun VideoFeed(
     videos: List<LearningVideo>, initialPage: Int, onPageChanged: (Int) -> Unit,
     onEffectiveView: (String) -> Unit, playMode: String,
-    autoLandscape: Boolean, modifier: Modifier = Modifier
+    autoLandscape: Boolean, chromeVisible: Boolean, onToggleChrome: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val pager = rememberPagerState(initialPage = initialPage.coerceIn(0, (videos.size - 1).coerceAtLeast(0)), pageCount = { videos.size })
     val context = LocalContext.current
@@ -345,7 +368,7 @@ private fun VideoFeed(
         }
     }
 
-    Box(modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier.fillMaxSize().background(Color.Black).clickable { onToggleChrome() }) {
         VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { index ->
             val video = videos[index]
             Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -356,7 +379,7 @@ private fun VideoFeed(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                if (!fullscreen) {
+                if (chromeVisible && !fullscreen) {
                     Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(18.dp)) {
                         Text(video.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text(video.folder, color = Color(0xFF70B7FF), fontSize = 11.sp)
@@ -370,14 +393,16 @@ private fun VideoFeed(
                         Text("上滑下一个 · 下滑上一个 · 点按暂停/继续", color = Color.LightGray, fontSize = 11.sp)
                     }
                 }
-                Box(Modifier.fillMaxSize().padding(bottom = if (fullscreen) 0.dp else 100.dp), contentAlignment = Alignment.Center) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { if (player.isPlaying) { player.pause(); isPaused = true } else { player.play(); isPaused = false } }) {
-                            Text(if (isPaused) "▶ 继续播放" else "Ⅱ 暂停", color = Color.White)
-                        }
-                        if (videoIsLandscape) {
-                            TextButton(onClick = { if (fullscreen) exitLandscape() else enterLandscape() }) {
-                                Text(if (fullscreen) "退出横屏" else "横屏全屏", color = Color.White)
+                if (chromeVisible) {
+                    Box(Modifier.fillMaxSize().padding(bottom = if (fullscreen) 0.dp else 100.dp), contentAlignment = Alignment.Center) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { if (player.isPlaying) { player.pause(); isPaused = true } else { player.play(); isPaused = false } }) {
+                                Text(if (isPaused) "▶ 继续播放" else "Ⅱ 暂停", color = Color.White)
+                            }
+                            if (videoIsLandscape) {
+                                TextButton(onClick = { if (fullscreen) exitLandscape() else enterLandscape() }) {
+                                    Text(if (fullscreen) "退出横屏" else "横屏全屏", color = Color.White)
+                                }
                             }
                         }
                     }
