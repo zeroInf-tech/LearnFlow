@@ -1,6 +1,8 @@
 package com.learnflow.app
 
+import android.app.Activity
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -235,10 +237,22 @@ private fun VideoFeed(
 ) {
     val pager = rememberPagerState(initialPage = initialPage.coerceIn(0, (videos.size - 1).coerceAtLeast(0)), pageCount = { videos.size })
     val context = LocalContext.current
+    val activity = context as? Activity
     val player = remember { ExoPlayer.Builder(context).build() }
     val scope = rememberCoroutineScope()
     var countedUri by remember { mutableStateOf("") }
     var isPaused by remember { mutableStateOf(false) }
+    var videoIsLandscape by remember { mutableStateOf(false) }
+    var fullscreen by remember { mutableStateOf(false) }
+
+    val enterLandscape = {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        fullscreen = true
+    }
+    val exitLandscape = {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        fullscreen = false
+    }
 
     LaunchedEffect(playMode) {
         player.repeatMode = if (playMode == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
@@ -271,6 +285,11 @@ private fun VideoFeed(
             delay(1000)
             val duration = player.duration
             val position = player.currentPosition
+            val vs = player.videoSize
+            if (vs.width > 0 && vs.height > 0) {
+                videoIsLandscape = vs.width >= vs.height
+                if (!videoIsLandscape && fullscreen) exitLandscape()
+            }
             val video = videos.getOrNull(pager.currentPage)
             if (video != null && duration > 0 && position.toFloat() / duration >= 0.80f && countedUri != video.uri) {
                 countedUri = video.uri
@@ -278,7 +297,12 @@ private fun VideoFeed(
             }
         }
     }
-    DisposableEffect(Unit) { onDispose { player.release() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            player.release()
+        }
+    }
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
         VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { index ->
@@ -291,21 +315,30 @@ private fun VideoFeed(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(18.dp)) {
-                    Text(video.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text(video.folder, color = Color(0xFF70B7FF), fontSize = 11.sp)
-                    val status = when {
-                        video.fullViews == 0 -> "新知识 · 尚未观看"
-                        video.dueAt <= System.currentTimeMillis() -> "待复习 · 已观看 ${video.fullViews} 次"
-                        else -> "熟悉中 · 已观看 ${video.fullViews} 次 · 下次复习 ${daysLabel(video.dueAt)}"
+                if (!fullscreen) {
+                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(18.dp)) {
+                        Text(video.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(video.folder, color = Color(0xFF70B7FF), fontSize = 11.sp)
+                        val status = when {
+                            video.fullViews == 0 -> "新知识 · 尚未观看"
+                            video.dueAt <= System.currentTimeMillis() -> "待复习 · 已观看 ${video.fullViews} 次"
+                            else -> "熟悉中 · 已观看 ${video.fullViews} 次 · 下次复习 ${daysLabel(video.dueAt)}"
+                        }
+                        Text(status, color = Color(0xFFB8C8D8), fontSize = 12.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text("上滑下一个 · 下滑上一个 · 点按暂停/继续", color = Color.LightGray, fontSize = 11.sp)
                     }
-                    Text(status, color = Color(0xFFB8C8D8), fontSize = 12.sp)
-                    Spacer(Modifier.height(6.dp))
-                    Text("上滑下一个 · 下滑上一个 · 点按暂停/继续", color = Color.LightGray, fontSize = 11.sp)
                 }
-                Box(Modifier.fillMaxSize().padding(bottom = 100.dp), contentAlignment = Alignment.Center) {
-                    TextButton(onClick = { if (player.isPlaying) { player.pause(); isPaused = true } else { player.play(); isPaused = false } }) {
-                        Text(if (isPaused) "▶ 继续播放" else "Ⅱ 暂停", color = Color.White)
+                Box(Modifier.fillMaxSize().padding(bottom = if (fullscreen) 0.dp else 100.dp), contentAlignment = Alignment.Center) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { if (player.isPlaying) { player.pause(); isPaused = true } else { player.play(); isPaused = false } }) {
+                            Text(if (isPaused) "▶ 继续播放" else "Ⅱ 暂停", color = Color.White)
+                        }
+                        if (videoIsLandscape) {
+                            TextButton(onClick = { if (fullscreen) exitLandscape() else enterLandscape() }) {
+                                Text(if (fullscreen) "退出横屏" else "横屏全屏", color = Color.White)
+                            }
+                        }
                     }
                 }
             }
