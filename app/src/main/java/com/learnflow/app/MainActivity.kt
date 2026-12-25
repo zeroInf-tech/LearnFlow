@@ -75,8 +75,10 @@ private fun LearnFlowApp() {
     var showStats by remember { mutableStateOf(false) }
     var showManage by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf("智能混合") }
     var playMode by remember { mutableStateOf(MODE_REPEAT) }
+    var autoLandscape by remember { mutableStateOf(false) }
 
     val folders = remember(savedFolders, videos) {
         (savedFolders + videos.map { it.folder }).distinct()
@@ -121,7 +123,8 @@ private fun LearnFlowApp() {
                 count = visible.size,
                 onImport = { showPicker = true },
                 onStats = { showStats = !showStats },
-                onManage = { showManage = !showManage }
+                onManage = { showManage = !showManage },
+                onSettings = { showSettings = true }
             )
         }) { padding ->
             when {
@@ -150,15 +153,21 @@ private fun LearnFlowApp() {
                             store.save(videos)
                         },
                         playMode = playMode,
+                        autoLandscape = autoLandscape,
                         modifier = Modifier.weight(1f)
-                    )
-                    ControlChipsRow(
-                        mode = mode, onMode = { mode = it },
-                        playMode = playMode, onPlayMode = { playMode = it }
                     )
                 }
             }
         }
+    }
+
+    if (showSettings) {
+        SettingsSheet(
+            mode = mode, onMode = { mode = it },
+            playMode = playMode, onPlayMode = { playMode = it },
+            autoLandscape = autoLandscape, onAutoLandscape = { autoLandscape = it },
+            onDismiss = { showSettings = false }
+        )
     }
 
     if (showPicker) {
@@ -176,12 +185,13 @@ private fun LearnFlowApp() {
 }
 
 @Composable
-private fun TopAppBarLite(count: Int, onImport: () -> Unit, onStats: () -> Unit, onManage: () -> Unit) {
+private fun TopAppBarLite(count: Int, onImport: () -> Unit, onStats: () -> Unit, onManage: () -> Unit, onSettings: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(Color(0xFF101722)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("LearnFlow", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text("私人学习视频流 · $count 个视频", color = Color.LightGray, fontSize = 11.sp)
         }
+        TextButton(onClick = onSettings) { Text("设置") }
         TextButton(onClick = onManage) { Text("管理") }
         TextButton(onClick = onStats) { Text("统计") }
         Button(onClick = onImport, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { Text("导入视频") }
@@ -202,19 +212,44 @@ private fun FolderChipsRow(folders: List<String>, selected: String, onSelect: (S
 }
 
 @Composable
-private fun ControlChipsRow(mode: String, onMode: (String) -> Unit, playMode: String, onPlayMode: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("刷流", color = Color.LightGray, fontSize = 12.sp)
-            listOf("智能混合", "新知识优先", "复习优先", "纯随机").forEach { item ->
-                FilterChip(selected = mode == item, onClick = { onMode(item) }, label = { Text(item, fontSize = 11.sp) })
+private fun SettingsSheet(
+    mode: String, onMode: (String) -> Unit,
+    playMode: String, onPlayMode: (String) -> Unit,
+    autoLandscape: Boolean, onAutoLandscape: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF151C27)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Text("设置", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(16.dp))
+
+            Text("播放方式", color = Color.LightGray, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = playMode == MODE_REPEAT, onClick = { onPlayMode(MODE_REPEAT) }, label = { Text("重播当前", fontSize = 11.sp) })
+                FilterChip(selected = playMode == MODE_AUTO_NEXT, onClick = { onPlayMode(MODE_AUTO_NEXT) }, label = { Text("自动下一个", fontSize = 11.sp) })
             }
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("播放", color = Color.LightGray, fontSize = 12.sp)
-            FilterChip(selected = playMode == MODE_REPEAT, onClick = { onPlayMode(MODE_REPEAT) }, label = { Text("重播当前", fontSize = 11.sp) })
-            FilterChip(selected = playMode == MODE_AUTO_NEXT, onClick = { onPlayMode(MODE_AUTO_NEXT) }, label = { Text("自动下一个", fontSize = 11.sp) })
+            Spacer(Modifier.height(16.dp))
+
+            Text("刷流方式", color = Color.LightGray, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("智能混合", "新知识优先", "复习优先", "纯随机").forEach { item ->
+                    FilterChip(selected = mode == item, onClick = { onMode(item) }, label = { Text(item, fontSize = 11.sp) })
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("自动横屏", color = Color.White, fontSize = 15.sp)
+                    Text("横屏视频加载后自动转横屏播放", color = Color.LightGray, fontSize = 11.sp)
+                }
+                Switch(checked = autoLandscape, onCheckedChange = onAutoLandscape)
+            }
+            Spacer(Modifier.height(20.dp))
+            Text("点按面板外区域即可关闭，不影响正在播放的视频。", color = Color(0xFF8899AA), fontSize = 11.sp)
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
@@ -233,7 +268,8 @@ private fun EmptyScreen(onImport: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 private fun VideoFeed(
     videos: List<LearningVideo>, initialPage: Int, onPageChanged: (Int) -> Unit,
-    onEffectiveView: (String) -> Unit, playMode: String, modifier: Modifier = Modifier
+    onEffectiveView: (String) -> Unit, playMode: String,
+    autoLandscape: Boolean, modifier: Modifier = Modifier
 ) {
     val pager = rememberPagerState(initialPage = initialPage.coerceIn(0, (videos.size - 1).coerceAtLeast(0)), pageCount = { videos.size })
     val context = LocalContext.current
@@ -287,8 +323,12 @@ private fun VideoFeed(
             val position = player.currentPosition
             val vs = player.videoSize
             if (vs.width > 0 && vs.height > 0) {
-                videoIsLandscape = vs.width >= vs.height
-                if (!videoIsLandscape && fullscreen) exitLandscape()
+                val land = vs.width >= vs.height
+                videoIsLandscape = land
+                if (autoLandscape) {
+                    if (land && !fullscreen) enterLandscape()
+                    else if (!land && fullscreen) exitLandscape()
+                } else if (!land && fullscreen) exitLandscape()
             }
             val video = videos.getOrNull(pager.currentPage)
             if (video != null && duration > 0 && position.toFloat() / duration >= 0.80f && countedUri != video.uri) {
