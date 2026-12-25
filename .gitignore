@@ -1,0 +1,25 @@
+# Built outputs
+app/build/
+build/
+*.apk
+*.aab
+*.ap_
+
+# Local SDK location
+local.properties
+
+# IDE
+.idea/
+*.iml
+*.iws
+*.ipr
+.cxx/
+.vscode/
+
+# Gradle
+.gradle/
+gradle/wrapper/gradle-wrapper.jar
+
+# OS
+.DS_Store
+Thumbs.db
