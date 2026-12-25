@@ -8,11 +8,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,11 +38,17 @@ import kotlin.math.max
 
 private const val PREFS = "learnflow_store"
 private const val KEY_VIDEOS = "videos"
+private const val KEY_FOLDERS = "folders"
 private const val DAY = 86_400_000L
+private const val DEFAULT_FOLDER = "未分类"
+private const val FOLDER_ALL = "全部"
+private const val MODE_REPEAT = "重播"
+private const val MODE_AUTO_NEXT = "自动下一个"
 
- data class LearningVideo(
+data class LearningVideo(
     val uri: String,
     val title: String,
+    val folder: String = DEFAULT_FOLDER,
     val fullViews: Int = 0,
     val lastViewed: Long = 0L,
     val dueAt: Long = 0L,
@@ -59,19 +67,47 @@ private fun LearnFlowApp() {
     val context = LocalContext.current
     val store = remember { VideoStore(context) }
     var videos by remember { mutableStateOf(store.load()) }
-    var page by remember { mutableIntStateOf(0) }
+    var savedFolders by remember { mutableStateOf(store.loadFolders()) }
+    var selectedFolder by remember { mutableStateOf(FOLDER_ALL) }
+    var pendingFolder by remember { mutableStateOf(DEFAULT_FOLDER) }
     var showStats by remember { mutableStateOf(false) }
+    var showManage by remember { mutableStateOf(false) }
+    var showPicker by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf("智能混合") }
+    var playMode by remember { mutableStateOf(MODE_REPEAT) }
+
+    val folders = remember(savedFolders, videos) {
+        (savedFolders + videos.map { it.folder }).distinct()
+            .filter { it.isNotBlank() }
+            .sortedBy { it == DEFAULT_FOLDER }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
+            val dest = pendingFolder
             val additions = uris.map { uri ->
-                try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
-                LearningVideo(uri.toString(), queryDisplayName(context, uri))
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {}
+                LearningVideo(uri = uri.toString(), title = queryDisplayName(context, uri), folder = dest)
             }
             videos = (videos + additions).distinctBy { it.uri }
+            if (dest !in savedFolders) savedFolders = savedFolders + dest
             store.save(videos)
-            page = 0
+            store.saveFolders(savedFolders)
         }
+    }
+
+    val visible = remember(videos, selectedFolder) {
+        if (selectedFolder == FOLDER_ALL) videos else videos.filter { it.folder == selectedFolder }
+    }
+    val feed = remember(visible, mode) { buildFeed(visible, mode) }
+
+    val onDelete: (String) -> Unit = { uri ->
+        videos = videos.filter { it.uri != uri }
+        store.save(videos)
     }
 
     MaterialTheme(colorScheme = darkColorScheme(
@@ -80,56 +116,104 @@ private fun LearnFlowApp() {
     )) {
         Scaffold(containerColor = Color(0xFF090D14), topBar = {
             TopAppBarLite(
-                count = videos.size,
-                onImport = { picker.launch(arrayOf("video/*")) },
-                onStats = { showStats = !showStats }
+                count = visible.size,
+                onImport = { showPicker = true },
+                onStats = { showStats = !showStats },
+                onManage = { showManage = !showManage }
             )
         }) { padding ->
-            if (showStats) {
-                StatsScreen(videos = videos, onBack = { showStats = false })
-            } else if (videos.isEmpty()) {
-                EmptyScreen(onImport = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.padding(padding))
-            } else {
-                val feed = remember(videos, mode) { buildFeed(videos, mode) }
-                if (feed.isEmpty()) EmptyScreen(onImport = { picker.launch(arrayOf("video/*")) })
-                else VideoFeed(
-                    videos = feed,
-                    initialPage = page.coerceIn(0, feed.lastIndex),
-                    onPageChanged = { page = it },
-                    onEffectiveView = { uri ->
-                        val now = System.currentTimeMillis()
-                        videos = videos.map { v ->
-                            if (v.uri == uri && now - v.lastEffectiveAt > TimeUnit.MINUTES.toMillis(10)) {
-                                val nextCount = v.fullViews + 1
-                                v.copy(fullViews = nextCount, lastViewed = now, lastEffectiveAt = now, dueAt = now + intervalFor(nextCount))
-                            } else v
-                        }
-                        store.save(videos)
-                    },
-                    modifier = Modifier.padding(padding)
+            when {
+                showStats -> StatsScreen(videos = videos, onBack = { showStats = false })
+                showManage -> ManageScreen(
+                    videos = videos, folders = folders, onDelete = onDelete,
+                    onBack = { showManage = false }
                 )
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("刷流模式", color = Color.LightGray, fontSize = 12.sp)
-                        listOf("智能混合", "新知识优先", "复习优先", "纯随机").forEach { item ->
-                            FilterChip(selected = mode == item, onClick = { mode = item }, label = { Text(item, fontSize = 11.sp) })
-                        }
-                    }
+                visible.isEmpty() -> EmptyScreen(
+                    onImport = { showPicker = true }, modifier = Modifier.padding(padding)
+                )
+                else -> Column(Modifier.padding(padding)) {
+                    FolderChipsRow(folders = folders, selected = selectedFolder, onSelect = { selectedFolder = it })
+                    VideoFeed(
+                        videos = feed,
+                        initialPage = 0,
+                        onPageChanged = {},
+                        onEffectiveView = { uri ->
+                            val now = System.currentTimeMillis()
+                            videos = videos.map { v ->
+                                if (v.uri == uri && now - v.lastEffectiveAt > TimeUnit.MINUTES.toMillis(10)) {
+                                    val nextCount = v.fullViews + 1
+                                    v.copy(fullViews = nextCount, lastViewed = now, lastEffectiveAt = now, dueAt = now + intervalFor(nextCount))
+                                } else v
+                            }
+                            store.save(videos)
+                        },
+                        playMode = playMode,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ControlChipsRow(
+                        mode = mode, onMode = { mode = it },
+                        playMode = playMode, onPlayMode = { playMode = it }
+                    )
                 }
             }
         }
     }
+
+    if (showPicker) {
+        FolderPickerDialog(
+            folders = folders,
+            initial = if (selectedFolder == FOLDER_ALL) DEFAULT_FOLDER else selectedFolder,
+            onConfirm = { dest ->
+                pendingFolder = dest
+                showPicker = false
+                picker.launch(arrayOf("video/*"))
+            },
+            onDismiss = { showPicker = false }
+        )
+    }
 }
 
 @Composable
-private fun TopAppBarLite(count: Int, onImport: () -> Unit, onStats: () -> Unit) {
+private fun TopAppBarLite(count: Int, onImport: () -> Unit, onStats: () -> Unit, onManage: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(Color(0xFF101722)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("LearnFlow", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text("私人学习视频流 · $count 个视频", color = Color.LightGray, fontSize = 11.sp)
         }
+        TextButton(onClick = onManage) { Text("管理") }
         TextButton(onClick = onStats) { Text("统计") }
         Button(onClick = onImport, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { Text("导入视频") }
+    }
+}
+
+@Composable
+private fun FolderChipsRow(folders: List<String>, selected: String, onSelect: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FilterChip(selected = selected == FOLDER_ALL, onClick = { onSelect(FOLDER_ALL) }, label = { Text(FOLDER_ALL, fontSize = 11.sp) })
+        folders.forEach { f ->
+            FilterChip(selected = selected == f, onClick = { onSelect(f) }, label = { Text(f, fontSize = 11.sp) })
+        }
+    }
+}
+
+@Composable
+private fun ControlChipsRow(mode: String, onMode: (String) -> Unit, playMode: String, onPlayMode: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("刷流", color = Color.LightGray, fontSize = 12.sp)
+            listOf("智能混合", "新知识优先", "复习优先", "纯随机").forEach { item ->
+                FilterChip(selected = mode == item, onClick = { onMode(item) }, label = { Text(item, fontSize = 11.sp) })
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("播放", color = Color.LightGray, fontSize = 12.sp)
+            FilterChip(selected = playMode == MODE_REPEAT, onClick = { onPlayMode(MODE_REPEAT) }, label = { Text("重播当前", fontSize = 11.sp) })
+            FilterChip(selected = playMode == MODE_AUTO_NEXT, onClick = { onPlayMode(MODE_AUTO_NEXT) }, label = { Text("自动下一个", fontSize = 11.sp) })
+        }
     }
 }
 
@@ -138,7 +222,7 @@ private fun EmptyScreen(onImport: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text("把你的学习视频变成私人刷流", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
-        Text("导入手机中的 MP4、MOV 或其他系统支持的视频。LearnFlow 会在本机记录观看行为并安排复习。", color = Color.LightGray)
+        Text("导入手机中的 MP4、MOV 或其他系统支持的视频，可按文件夹分类、只刷某一类。", color = Color.LightGray)
         Spacer(Modifier.height(24.dp))
         Button(onClick = onImport) { Text("选择学习视频") }
     }
@@ -147,19 +231,23 @@ private fun EmptyScreen(onImport: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 private fun VideoFeed(
     videos: List<LearningVideo>, initialPage: Int, onPageChanged: (Int) -> Unit,
-    onEffectiveView: (String) -> Unit, modifier: Modifier = Modifier
+    onEffectiveView: (String) -> Unit, playMode: String, modifier: Modifier = Modifier
 ) {
-    val pager = rememberPagerState(initialPage = initialPage, pageCount = { videos.size })
+    val pager = rememberPagerState(initialPage = initialPage.coerceIn(0, (videos.size - 1).coerceAtLeast(0)), pageCount = { videos.size })
     val context = LocalContext.current
     val player = remember { ExoPlayer.Builder(context).build() }
     val scope = rememberCoroutineScope()
     var countedUri by remember { mutableStateOf("") }
     var isPaused by remember { mutableStateOf(false) }
 
-    DisposableEffect(player, pager, videos.size) {
+    LaunchedEffect(playMode) {
+        player.repeatMode = if (playMode == MODE_REPEAT) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    }
+
+    DisposableEffect(player, playMode, videos.size) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED && videos.isNotEmpty()) {
+                if (playbackState == Player.STATE_ENDED && videos.isNotEmpty() && playMode != MODE_REPEAT) {
                     scope.launch { pager.animateScrollToPage((pager.currentPage + 1) % videos.size) }
                 }
             }
@@ -205,6 +293,7 @@ private fun VideoFeed(
                 }
                 Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(18.dp)) {
                     Text(video.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(video.folder, color = Color(0xFF70B7FF), fontSize = 11.sp)
                     val status = when {
                         video.fullViews == 0 -> "新知识 · 尚未观看"
                         video.dueAt <= System.currentTimeMillis() -> "待复习 · 已观看 ${video.fullViews} 次"
@@ -225,6 +314,70 @@ private fun VideoFeed(
 }
 
 @Composable
+private fun ManageScreen(
+    videos: List<LearningVideo>, folders: List<String>,
+    onDelete: (String) -> Unit, onBack: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("管理视频", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onBack) { Text("返回") }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (videos.isEmpty()) {
+            Text("还没有视频", color = Color.LightGray)
+        } else {
+            LazyColumn {
+                items(videos) { v ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(v.title, color = Color.White, fontSize = 15.sp, maxLines = 1)
+                            Text("${v.folder} · 已看 ${v.fullViews} 次", color = Color.LightGray, fontSize = 11.sp)
+                        }
+                        TextButton(onClick = { onDelete(v.uri) }) { Text("删除", color = Color(0xFFFF6B6B)) }
+                    }
+                    HorizontalDivider(color = Color(0xFF263243))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderPickerDialog(
+    folders: List<String>, initial: String,
+    onConfirm: (String) -> Unit, onDismiss: () -> Unit
+) {
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择导入到哪个文件夹") },
+        text = {
+            Column {
+                folders.forEach { f ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = f == initial, onClick = { onConfirm(f) })
+                        Text(f, color = Color.White)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = newName, onValueChange = { newName = it },
+                    label = { Text("新建文件夹名称") }, singleLine = true
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val name = newName.trim()
+                if (name.isNotEmpty()) onConfirm(name) else onDismiss()
+            }) { Text("新建并导入") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
 private fun StatsScreen(videos: List<LearningVideo>, onBack: () -> Unit) {
     val now = System.currentTimeMillis()
     val newCount = videos.count { it.fullViews == 0 }
@@ -237,6 +390,7 @@ private fun StatsScreen(videos: List<LearningVideo>, onBack: () -> Unit) {
         }
         Spacer(Modifier.height(18.dp))
         StatLine("视频总数", videos.size.toString())
+        StatLine("文件夹数", videos.map { it.folder }.distinct().size.toString())
         StatLine("新知识", newCount.toString())
         StatLine("待复习", dueCount.toString())
         StatLine("熟悉中", stableCount.toString())
@@ -257,19 +411,47 @@ private fun StatLine(label: String, value: String) {
 
 private class VideoStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
     fun load(): List<LearningVideo> {
         return try {
             val array = JSONArray(prefs.getString(KEY_VIDEOS, "[]"))
             (0 until array.length()).map { i ->
                 val o = array.getJSONObject(i)
-                LearningVideo(o.getString("uri"), o.optString("title", "学习视频"), o.optInt("fullViews"), o.optLong("lastViewed"), o.optLong("dueAt"), o.optLong("lastEffectiveAt"))
+                LearningVideo(
+                    uri = o.getString("uri"),
+                    title = o.optString("title", "学习视频"),
+                    folder = o.optString("folder", DEFAULT_FOLDER),
+                    fullViews = o.optInt("fullViews"),
+                    lastViewed = o.optLong("lastViewed"),
+                    dueAt = o.optLong("dueAt"),
+                    lastEffectiveAt = o.optLong("lastEffectiveAt")
+                )
             }
         } catch (_: Exception) { emptyList() }
     }
+
+    fun loadFolders(): List<String> {
+        return try {
+            val array = JSONArray(prefs.getString(KEY_FOLDERS, "[]"))
+            (0 until array.length()).map { array.getString(it) }
+        } catch (_: Exception) { emptyList() }
+    }
+
     fun save(videos: List<LearningVideo>) {
         val array = JSONArray()
-        videos.forEach { v -> array.put(JSONObject().put("uri", v.uri).put("title", v.title).put("fullViews", v.fullViews).put("lastViewed", v.lastViewed).put("dueAt", v.dueAt).put("lastEffectiveAt", v.lastEffectiveAt)) }
+        videos.forEach { v ->
+            array.put(JSONObject()
+                .put("uri", v.uri).put("title", v.title).put("folder", v.folder)
+                .put("fullViews", v.fullViews).put("lastViewed", v.lastViewed)
+                .put("dueAt", v.dueAt).put("lastEffectiveAt", v.lastEffectiveAt))
+        }
         prefs.edit().putString(KEY_VIDEOS, array.toString()).apply()
+    }
+
+    fun saveFolders(folders: List<String>) {
+        val array = JSONArray()
+        folders.forEach { array.put(it) }
+        prefs.edit().putString(KEY_FOLDERS, array.toString()).apply()
     }
 }
 
@@ -285,7 +467,6 @@ private fun buildFeed(videos: List<LearningVideo>, mode: String): List<LearningV
             "新知识优先" -> { if (n < newItems.size) mixed += newItems[n++] else if (r < reviewed.size) mixed += reviewed[r++] }
             "复习优先" -> { if (r < reviewed.size) mixed += reviewed[r++] else if (n < newItems.size) mixed += newItems[n++] }
             else -> {
-                // User setting: 40% new knowledge, 60% review, while either pool remains.
                 if (n < newItems.size && (r >= reviewed.size || mixed.count { it.fullViews == 0 } < (mixed.size + 1) * 0.4)) mixed += newItems[n++]
                 else if (r < reviewed.size) mixed += reviewed[r++]
                 else if (n < newItems.size) mixed += newItems[n++]
