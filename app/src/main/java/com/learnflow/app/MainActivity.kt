@@ -170,6 +170,16 @@ private fun LearnFlowApp() {
         }
     }
 
+    val goHome = {
+        showStats = false
+        showManage = false
+        showFolders = false
+        openFolder = null
+        showSettings = false
+        showPicker = false
+        chromeVisible = true
+    }
+
     val view = LocalView.current
     LaunchedEffect(chromeVisible) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
@@ -193,6 +203,7 @@ private fun LearnFlowApp() {
         Scaffold(containerColor = Color(0xFF090D14), topBar = {
             if (chromeVisible) TopAppBarLite(
                 count = visible.size,
+                onHome = goHome,
                 onImport = { showPicker = true },
                 onStats = { showStats = true; chromeVisible = true },
                 onManage = { showManage = true; chromeVisible = true },
@@ -301,17 +312,22 @@ private fun LearnFlowApp() {
 }
 
 @Composable
-private fun TopAppBarLite(count: Int, onImport: () -> Unit, onStats: () -> Unit, onManage: () -> Unit, onFolders: () -> Unit, onSettings: () -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Color(0xFF101722)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun TopAppBarLite(
+    count: Int, onHome: () -> Unit, onImport: () -> Unit,
+    onStats: () -> Unit, onManage: () -> Unit, onFolders: () -> Unit, onSettings: () -> Unit
+) {
+    val btnPad = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+    Row(Modifier.fillMaxWidth().background(Color(0xFF101722)).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("LearnFlow", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text("私人学习视频流 · $count 个视频", color = Color.LightGray, fontSize = 11.sp)
+            Text("LearnFlow", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("$count 个视频", color = Color.LightGray, fontSize = 10.sp)
         }
-        TextButton(onClick = onSettings) { Text("设置") }
-        TextButton(onClick = onFolders) { Text("文件夹") }
-        TextButton(onClick = onManage) { Text("管理") }
-        TextButton(onClick = onStats) { Text("统计") }
-        Button(onClick = onImport, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { Text("导入视频") }
+        TextButton(onClick = onHome, contentPadding = btnPad) { Text("视频", fontSize = 12.sp) }
+        TextButton(onClick = onFolders, contentPadding = btnPad) { Text("文件夹", fontSize = 12.sp) }
+        TextButton(onClick = onManage, contentPadding = btnPad) { Text("管理", fontSize = 12.sp) }
+        TextButton(onClick = onStats, contentPadding = btnPad) { Text("统计", fontSize = 12.sp) }
+        TextButton(onClick = onSettings, contentPadding = btnPad) { Text("设置", fontSize = 12.sp) }
+        Button(onClick = onImport, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("导入", fontSize = 12.sp) }
     }
 }
 
@@ -475,17 +491,14 @@ private fun VideoFeed(
                     )
                 }
                 if (chromeVisible && !fullscreen) {
-                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(18.dp)) {
-                        Text(video.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text(video.folder, color = Color(0xFF70B7FF), fontSize = 11.sp)
+                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(video.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         val status = when {
                             video.fullViews == 0 -> "新知识 · 尚未观看"
                             video.dueAt <= System.currentTimeMillis() -> "待复习 · 已观看 ${video.fullViews} 次"
                             else -> "熟悉中 · 已观看 ${video.fullViews} 次 · 下次复习 ${daysLabel(video.dueAt)}"
                         }
-                        Text(status, color = Color(0xFFB8C8D8), fontSize = 12.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Text("上滑下一个 · 下滑上一个 · 点按暂停/继续", color = Color.LightGray, fontSize = 11.sp)
+                        Text(status, color = Color(0xFFB8C8D8), fontSize = 11.sp)
                     }
                 }
                 if (chromeVisible) {
@@ -549,7 +562,7 @@ private fun FoldersScreen(
 ) {
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("文件夹", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("文件夹 · 共 ${folders.size} 个", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             TextButton(onClick = onNew) { Text("新建") }
             TextButton(onClick = onBack) { Text("返回") }
         }
@@ -564,10 +577,10 @@ private fun FoldersScreen(
                             Text(f, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             Text("${counts[f] ?: 0} 个视频", color = Color.LightGray, fontSize = 11.sp)
                         }
-                        TextButton(onClick = { onOpen(f) }) { Text("打开") }
+                        TextButton(onClick = { onOpen(f) }) { Text("打开", fontSize = 12.sp) }
                         if (f != DEFAULT_FOLDER) {
-                            TextButton(onClick = { onRename(f) }) { Text("重命名") }
-                            TextButton(onClick = { onDelete(f) }) { Text("删除", color = Color(0xFFFF6B6B)) }
+                            TextButton(onClick = { onRename(f) }) { Text("重命名", fontSize = 12.sp) }
+                            TextButton(onClick = { onDelete(f) }) { Text("删除", fontSize = 12.sp, color = Color(0xFFFF6B6B)) }
                         }
                     }
                     HorizontalDivider(color = Color(0xFF263243))
