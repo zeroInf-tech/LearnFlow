@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,6 +86,12 @@ private fun LearnFlowApp() {
     var playMode by remember { mutableStateOf(MODE_REPEAT) }
     var autoLandscape by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
+    var showFolders by remember { mutableStateOf(false) }
+    var openFolder by remember { mutableStateOf<String?>(null) }
+    var playUri by remember { mutableStateOf<String?>(null) }
+    var renameTarget by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember { mutableStateOf<String?>(null) }
+    var showNewFolder by remember { mutableStateOf(false) }
 
     val folders = remember(savedFolders, videos) {
         (savedFolders + videos.map { it.folder }).distinct()
@@ -120,6 +127,49 @@ private fun LearnFlowApp() {
         store.save(videos)
     }
 
+    fun addFolder(name: String) {
+        val n = name.trim()
+        if (n.isEmpty() || n in folders) return
+        savedFolders = savedFolders + n
+        store.saveFolders(savedFolders)
+    }
+
+    fun renameFolder(old: String, new: String) {
+        val n = new.trim()
+        if (n.isEmpty() || n == old || n in folders) return
+        videos = videos.map { if (it.folder == old) it.copy(folder = n) else it }
+        savedFolders = savedFolders.map { if (it == old) n else it }
+        store.save(videos)
+        store.saveFolders(savedFolders)
+        if (selectedFolder == old) selectedFolder = n
+    }
+
+    fun deleteFolder(f: String) {
+        if (f == DEFAULT_FOLDER) return
+        videos = videos.map { if (it.folder == f) it.copy(folder = DEFAULT_FOLDER) else it }
+        savedFolders = savedFolders.filter { it != f }
+        store.save(videos)
+        store.saveFolders(savedFolders)
+        if (selectedFolder == f) selectedFolder = FOLDER_ALL
+    }
+
+    fun playInFolder(uri: String, folder: String) {
+        selectedFolder = folder
+        openFolder = null
+        playUri = uri
+    }
+
+    BackHandler(enabled = showSettings || showPicker || openFolder != null || showFolders || showManage || showStats) {
+        when {
+            showPicker -> showPicker = false
+            showSettings -> showSettings = false
+            openFolder != null -> openFolder = null
+            showFolders -> showFolders = false
+            showManage -> showManage = false
+            showStats -> showStats = false
+        }
+    }
+
     val view = LocalView.current
     LaunchedEffect(chromeVisible) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
@@ -146,6 +196,7 @@ private fun LearnFlowApp() {
                 onImport = { showPicker = true },
                 onStats = { showStats = true; chromeVisible = true },
                 onManage = { showManage = true; chromeVisible = true },
+                onFolders = { showFolders = true; chromeVisible = true },
                 onSettings = { showSettings = true; chromeVisible = true }
             )
         }) { padding ->
@@ -155,14 +206,30 @@ private fun LearnFlowApp() {
                     videos = videos, folders = folders, onDelete = onDelete,
                     onBack = { showManage = false }
                 )
+                showFolders -> FoldersScreen(
+                    folders = folders,
+                    counts = folders.associateWith { f -> videos.count { it.folder == f } },
+                    onOpen = { openFolder = it },
+                    onRename = { renameTarget = it },
+                    onDelete = { deleteTarget = it },
+                    onNew = { showNewFolder = true },
+                    onBack = { showFolders = false }
+                )
+                openFolder != null -> FolderVideosScreen(
+                    folder = openFolder!!,
+                    videos = videos.filter { it.folder == openFolder },
+                    onPlay = { uri -> playInFolder(uri, openFolder!!) },
+                    onBack = { openFolder = null }
+                )
                 visible.isEmpty() -> EmptyScreen(
                     onImport = { showPicker = true }, modifier = Modifier.padding(padding)
                 )
                 else -> Column(if (chromeVisible) Modifier.padding(padding) else Modifier.fillMaxSize()) {
                     if (chromeVisible) FolderChipsRow(folders = folders, selected = selectedFolder, onSelect = { selectedFolder = it })
+                    val playIndex = feed.indexOfFirst { it.uri == playUri }
                     VideoFeed(
                         videos = feed,
-                        initialPage = 0,
+                        initialPage = if (playIndex >= 0) playIndex else 0,
                         onPageChanged = {},
                         onEffectiveView = { uri ->
                             val now = System.currentTimeMillis()
@@ -206,16 +273,42 @@ private fun LearnFlowApp() {
             onDismiss = { showPicker = false }
         )
     }
+
+    if (showNewFolder) {
+        NameDialog(
+            title = "新建文件夹", initial = "",
+            onConfirm = { addFolder(it); showNewFolder = false },
+            onDismiss = { showNewFolder = false }
+        )
+    }
+
+    if (renameTarget != null) {
+        NameDialog(
+            title = "重命名文件夹", initial = renameTarget!!,
+            onConfirm = { renameFolder(renameTarget!!, it); renameTarget = null },
+            onDismiss = { renameTarget = null }
+        )
+    }
+
+    if (deleteTarget != null) {
+        DeleteFolderDialog(
+            folder = deleteTarget!!,
+            count = videos.count { it.folder == deleteTarget },
+            onConfirm = { deleteFolder(deleteTarget!!); deleteTarget = null },
+            onDismiss = { deleteTarget = null }
+        )
+    }
 }
 
 @Composable
-private fun TopAppBarLite(count: Int, onImport: () -> Unit, onStats: () -> Unit, onManage: () -> Unit, onSettings: () -> Unit) {
+private fun TopAppBarLite(count: Int, onImport: () -> Unit, onStats: () -> Unit, onManage: () -> Unit, onFolders: () -> Unit, onSettings: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(Color(0xFF101722)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("LearnFlow", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text("私人学习视频流 · $count 个视频", color = Color.LightGray, fontSize = 11.sp)
         }
         TextButton(onClick = onSettings) { Text("设置") }
+        TextButton(onClick = onFolders) { Text("文件夹") }
         TextButton(onClick = onManage) { Text("管理") }
         TextButton(onClick = onStats) { Text("统计") }
         Button(onClick = onImport, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { Text("导入视频") }
@@ -442,6 +535,102 @@ private fun ManageScreen(
             }
         }
     }
+}
+
+@Composable
+private fun FoldersScreen(
+    folders: List<String>,
+    counts: Map<String, Int>,
+    onOpen: (String) -> Unit,
+    onRename: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onNew: () -> Unit,
+    onBack: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("文件夹", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onNew) { Text("新建") }
+            TextButton(onClick = onBack) { Text("返回") }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (folders.isEmpty()) {
+            Text("还没有文件夹", color = Color.LightGray)
+        } else {
+            LazyColumn {
+                items(folders) { f ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(f, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("${counts[f] ?: 0} 个视频", color = Color.LightGray, fontSize = 11.sp)
+                        }
+                        TextButton(onClick = { onOpen(f) }) { Text("打开") }
+                        if (f != DEFAULT_FOLDER) {
+                            TextButton(onClick = { onRename(f) }) { Text("重命名") }
+                            TextButton(onClick = { onDelete(f) }) { Text("删除", color = Color(0xFFFF6B6B)) }
+                        }
+                    }
+                    HorizontalDivider(color = Color(0xFF263243))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderVideosScreen(
+    folder: String,
+    videos: List<LearningVideo>,
+    onPlay: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(folder, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("${videos.size} 个视频", color = Color.LightGray, fontSize = 12.sp)
+            TextButton(onClick = onBack) { Text("返回") }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (videos.isEmpty()) {
+            Text("该文件夹还没有视频", color = Color.LightGray)
+        } else {
+            LazyColumn {
+                items(videos) { v ->
+                    Row(Modifier.fillMaxWidth().clickable { onPlay(v.uri) }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(v.title, color = Color.White, fontSize = 15.sp, maxLines = 1)
+                            Text("已看 ${v.fullViews} 次", color = Color.LightGray, fontSize = 11.sp)
+                        }
+                        Text("播放", color = Color(0xFF70B7FF), fontSize = 13.sp)
+                    }
+                    HorizontalDivider(color = Color(0xFF263243))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NameDialog(title: String, initial: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("名称") }) },
+        confirmButton = { TextButton(onClick = { onConfirm(name) }) { Text("确定") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun DeleteFolderDialog(folder: String, count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("删除文件夹") },
+        text = { Text("将删除文件夹「$folder」，其中的 $count 个视频会移到「$DEFAULT_FOLDER」，不会被删除。") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("删除", color = Color(0xFFFF6B6B)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
 }
 
 @Composable
