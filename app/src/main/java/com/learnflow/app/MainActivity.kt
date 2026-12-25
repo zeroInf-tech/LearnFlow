@@ -211,6 +211,7 @@ private fun FolderChipsRow(folders: List<String>, selected: String, onSelect: (S
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsSheet(
     mode: String, onMode: (String) -> Unit,
