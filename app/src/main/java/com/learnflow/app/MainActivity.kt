@@ -129,8 +129,10 @@ private fun LearnFlowApp() {
     }
     DisposableEffect(Unit) {
         onDispose {
-            val window = (context as? Activity)?.window ?: return@DisposableEffect
-            WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+            val window = (context as? Activity)?.window
+            if (window != null) {
+                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
